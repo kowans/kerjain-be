@@ -1,0 +1,2262 @@
+openapi: 3.0.3
+info:
+  title: Kerjain API
+  version: 0.1.0
+  description: 'Kontrak API Kerjain, task board SaaS multitenant untuk organisasi mahasiswa dan kepanitiaan.
+
+    Semua data tenant ada di bawah /o/{slug}. Server mengubah slug menjadi org_id, mengecek membership,
+
+    lalu menjalankan query dengan SET LOCAL app.org_id sehingga Row Level Security PostgreSQL berlaku.
+
+    Akses ke tenant lain selalu dibalas 404 NOT_FOUND.
+
+
+    Mock untuk frontend: npx @stoplight/prism-cli mock openapi.yaml -p 4010
+
+    '
+servers:
+- url: http://localhost:4000/api
+  description: Lokal
+- url: http://localhost:4010
+  description: Mock Prism
+security:
+- bearerAuth: []
+tags:
+- name: auth
+- name: orgs
+- name: boards
+- name: tasks
+- name: gamification
+- name: notifications
+- name: admin
+- name: demo
+paths:
+  /auth/register:
+    post:
+      tags:
+      - auth
+      summary: Daftar akun baru
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - email
+              - password
+              - displayName
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 8
+                displayName:
+                  type: string
+                  minLength: 1
+                  maxLength: 60
+            example:
+              email: rara@ui.ac.id
+              password: rahasia123
+              displayName: Rara Anindita
+      responses:
+        '201':
+          description: Akun dibuat
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+              example:
+                token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.contoh.tanda-tangan
+                user:
+                  id: 0b1c2d3e-0000-4000-8000-000000000001
+                  email: rara@ui.ac.id
+                  displayName: Rara Anindita
+                  avatarColor: '#8DACBA'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /auth/login:
+    post:
+      tags:
+      - auth
+      summary: Masuk
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - email
+              - password
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+            example:
+              email: rara@ui.ac.id
+              password: rahasia123
+      responses:
+        '200':
+          description: Berhasil masuk
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+              examples:
+                ok:
+                  $ref: '#/components/examples/AuthOk'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /auth/me:
+    get:
+      tags:
+      - auth
+      summary: Akun saya dan daftar organisasi yang saya ikuti
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - user
+                - memberships
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+                  memberships:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Membership'
+              example:
+                user:
+                  id: 0b1c2d3e-0000-4000-8000-000000000001
+                  email: rara@ui.ac.id
+                  displayName: Rara Anindita
+                  avatarColor: '#8DACBA'
+                memberships:
+                - org:
+                    id: 7c1e9a40-0000-4000-8000-0000000000b2
+                    slug: fesbud-2026
+                    name: Panitia Festival Budaya 2026
+                    plan: free
+                  role: member
+                - org:
+                    id: a90f0000-0000-4000-8000-0000000000c3
+                    slug: hima-if
+                    name: HIMA Informatika
+                    plan: pro
+                  role: admin
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /orgs:
+    post:
+      tags:
+      - orgs
+      summary: Buat organisasi (tenant) baru; pembuat menjadi owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              - slug
+              properties:
+                name:
+                  type: string
+                  minLength: 3
+                  maxLength: 80
+                slug:
+                  type: string
+                  pattern: ^[a-z0-9-]{3,40}$
+            example:
+              name: Panitia Festival Budaya 2026
+              slug: fesbud-2026
+      responses:
+        '201':
+          description: Organisasi dibuat
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrgWithRole'
+              example:
+                org:
+                  id: 7c1e9a40-0000-4000-8000-0000000000b2
+                  slug: fesbud-2026
+                  name: Panitia Festival Budaya 2026
+                  plan: free
+                  inviteCode: FESBUD-7Q2K
+                role: owner
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /orgs/join:
+    post:
+      tags:
+      - orgs
+      summary: Gabung organisasi lewat kode undangan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - code
+              properties:
+                code:
+                  type: string
+            example:
+              code: FESBUD-7Q2K
+      responses:
+        '200':
+          description: Sudah bergabung
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrgWithRole'
+              example:
+                org:
+                  id: 7c1e9a40-0000-4000-8000-0000000000b2
+                  slug: fesbud-2026
+                  name: Panitia Festival Budaya 2026
+                  plan: free
+                role: member
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /o/{slug}:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    get:
+      tags:
+      - orgs
+      summary: Beranda tenant
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Home'
+              example:
+                org:
+                  id: 7c1e9a40-0000-4000-8000-0000000000b2
+                  slug: fesbud-2026
+                  name: Panitia Festival Budaya 2026
+                  plan: free
+                myRole: member
+                features:
+                  radar: false
+                  badges: false
+                  panic: false
+                  guest: false
+                  recap: false
+                nextEvent:
+                  boardId: d4e50000-0000-4000-8000-000000000010
+                  eventName: Festival Budaya
+                  eventDate: '2026-12-22'
+                  daysLeft: 12
+                myTasks:
+                - id: 70000000-0000-4000-8000-000000000006
+                  boardId: d4e50000-0000-4000-8000-000000000010
+                  title: Rundown acara versi 2
+                  col: review
+                  size: M
+                  dueDate: '2026-12-15'
+                  hot: false
+                top3:
+                - rank: 1
+                  user:
+                    id: 51000000-0000-4000-8000-000000000001
+                    displayName: Sinta Nuraini
+                    avatarColor: '#CE8690'
+                  xp: 320
+                - rank: 2
+                  user:
+                    id: 0b1c2d3e-0000-4000-8000-000000000001
+                    displayName: Rara Anindita
+                    avatarColor: '#8DACBA'
+                  xp: 260
+                - rank: 3
+                  user:
+                    id: b1000000-0000-4000-8000-000000000001
+                    displayName: Bima Saputra
+                    avatarColor: '#CCD2AB'
+                  xp: 180
+                unreadNotifications: 2
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /o/{slug}/boards:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    get:
+      tags:
+      - boards
+      summary: Daftar board
+      parameters:
+      - name: archived
+        in: query
+        schema:
+          type: boolean
+          default: false
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                - usage
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Board'
+                  usage:
+                    $ref: '#/components/schemas/Usage'
+              example:
+                items:
+                - id: d4e50000-0000-4000-8000-000000000010
+                  name: Acara Utama
+                  eventName: Festival Budaya
+                  eventDate: '2026-12-22'
+                  daysLeft: 12
+                  panicMode: false
+                  archivedAt: null
+                  taskCounts:
+                    ide: 2
+                    dikerjain: 3
+                    review: 1
+                    beres: 1
+                    butuh_bantuan: 0
+                usage:
+                  used: 1
+                  limit: 2
+    post:
+      tags:
+      - boards
+      summary: Buat board (owner, admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 80
+                eventName:
+                  type: string
+                  nullable: true
+                eventDate:
+                  type: string
+                  format: date
+                  nullable: true
+            example:
+              name: Acara Utama
+              eventName: Festival Budaya
+              eventDate: '2026-12-22'
+      responses:
+        '201':
+          description: Board dibuat
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Board'
+              examples:
+                ok:
+                  $ref: '#/components/examples/BoardAcara'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /o/{slug}/boards/{boardId}:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    - name: boardId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      tags:
+      - boards
+      summary: Papan kanban lengkap
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoardDetail'
+              example:
+                board:
+                  id: d4e50000-0000-4000-8000-000000000010
+                  name: Acara Utama
+                  eventName: Festival Budaya
+                  eventDate: '2026-12-22'
+                  daysLeft: 12
+                  panicMode: false
+                  archivedAt: null
+                columns:
+                - key: ide
+                  label: Ide
+                  tasks:
+                  - id: 70000000-0000-4000-8000-000000000001
+                    boardId: d4e50000-0000-4000-8000-000000000010
+                    title: Konsep merch kaos panitia
+                    description: null
+                    col: ide
+                    size: M
+                    position: 0
+                    assignee:
+                      id: d1000000-0000-4000-8000-000000000001
+                      displayName: Danu Pratama
+                      avatarColor: '#c49a87'
+                    dueDate: '2026-12-27'
+                    doneAt: null
+                    hot: false
+                    late: false
+                    createdAt: '2026-12-10T13:00:00Z'
+                    updatedAt: '2026-12-10T13:00:00Z'
+                - key: dikerjain
+                  label: Dikerjain
+                  tasks:
+                  - id: 70000000-0000-4000-8000-000000000003
+                    boardId: d4e50000-0000-4000-8000-000000000010
+                    title: Booking venue GOR kampus
+                    description: Konfirmasi ke biro umum, bawa surat peminjaman
+                    col: dikerjain
+                    size: L
+                    position: 0
+                    assignee:
+                      id: b1000000-0000-4000-8000-000000000001
+                      displayName: Bima Saputra
+                      avatarColor: '#CCD2AB'
+                    dueDate: '2026-12-11'
+                    doneAt: null
+                    hot: true
+                    late: false
+                    createdAt: '2026-12-08T02:00:00Z'
+                    updatedAt: '2026-12-10T09:12:00Z'
+                - key: review
+                  label: Review
+                  tasks: []
+                - key: beres
+                  label: Beres
+                  tasks: []
+                members:
+                - id: b1000000-0000-4000-8000-000000000001
+                  displayName: Bima Saputra
+                  avatarColor: '#CCD2AB'
+                  role: member
+                - id: d1000000-0000-4000-8000-000000000001
+                  displayName: Danu Pratama
+                  avatarColor: '#c49a87'
+                  role: member
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags:
+      - boards
+      summary: Ubah atau arsipkan board (owner, admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                eventName:
+                  type: string
+                  nullable: true
+                eventDate:
+                  type: string
+                  format: date
+                  nullable: true
+                archived:
+                  type: boolean
+            example:
+              eventDate: '2026-12-23'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Board'
+              examples:
+                ok:
+                  $ref: '#/components/examples/BoardAcara'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /o/{slug}/boards/{boardId}/tasks:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    - name: boardId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    post:
+      tags:
+      - tasks
+      summary: Buat tugas (owner, admin, member)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - title
+              - size
+              properties:
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 140
+                description:
+                  type: string
+                  nullable: true
+                size:
+                  $ref: '#/components/schemas/TaskSize'
+                assigneeId:
+                  type: string
+                  format: uuid
+                  nullable: true
+                dueDate:
+                  type: string
+                  format: date
+                  nullable: true
+                col:
+                  $ref: '#/components/schemas/TaskColumn'
+            example:
+              title: Konsep merch kaos panitia
+              size: M
+              assigneeId: d1000000-0000-4000-8000-000000000001
+              dueDate: '2026-12-27'
+              col: ide
+      responses:
+        '201':
+          description: Tugas dibuat
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+              examples:
+                ok:
+                  $ref: '#/components/examples/TaskMerch'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /o/{slug}/tasks/{taskId}:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    - $ref: '#/components/parameters/taskId'
+    get:
+      tags:
+      - tasks
+      summary: Detail tugas untuk panel
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Task'
+                - type: object
+                  properties:
+                    history:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/LogEntry'
+                    nudgesToday:
+                      type: integer
+              example:
+                id: 70000000-0000-4000-8000-000000000003
+                boardId: d4e50000-0000-4000-8000-000000000010
+                title: Booking venue GOR kampus
+                description: Konfirmasi ke biro umum, bawa surat peminjaman
+                col: dikerjain
+                size: L
+                position: 0
+                assignee:
+                  id: b1000000-0000-4000-8000-000000000001
+                  displayName: Bima Saputra
+                  avatarColor: '#CCD2AB'
+                dueDate: '2026-12-11'
+                doneAt: null
+                hot: true
+                late: false
+                createdAt: '2026-12-08T02:00:00Z'
+                updatedAt: '2026-12-10T09:12:00Z'
+                history:
+                - id: 9001
+                  actor:
+                    id: b1000000-0000-4000-8000-000000000001
+                    displayName: Bima Saputra
+                  action: task.moved
+                  targetType: task
+                  targetId: 70000000-0000-4000-8000-000000000003
+                  meta:
+                    from: ide
+                    to: dikerjain
+                  createdAt: '2026-12-09T03:00:00Z'
+                nudgesToday: 1
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags:
+      - tasks
+      summary: Ubah isi tugas
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                description:
+                  type: string
+                  nullable: true
+                size:
+                  $ref: '#/components/schemas/TaskSize'
+                assigneeId:
+                  type: string
+                  format: uuid
+                  nullable: true
+                dueDate:
+                  type: string
+                  format: date
+                  nullable: true
+            example:
+              dueDate: '2026-12-12'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+              examples:
+                ok:
+                  $ref: '#/components/examples/TaskVenue'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - tasks
+      summary: Hapus tugas (owner, admin, pembuat)
+      responses:
+        '204':
+          description: Terhapus
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /o/{slug}/tasks/{taskId}/move:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    - $ref: '#/components/parameters/taskId'
+    post:
+      tags:
+      - tasks
+      summary: Geser kartu; memberi XP saat pertama kali masuk beres
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - col
+              - position
+              properties:
+                col:
+                  $ref: '#/components/schemas/TaskColumn'
+                position:
+                  type: integer
+                  minimum: 0
+            example:
+              col: beres
+              position: 0
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveResult'
+              examples:
+                ok:
+                  $ref: '#/components/examples/MoveBeres'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /o/{slug}/tasks/{taskId}/throw:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    - $ref: '#/components/parameters/taskId'
+    post:
+      tags:
+      - tasks
+      summary: Lempar tugas ke kolom butuh_bantuan
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+                  maxLength: 200
+            example:
+              note: Aku lagi pegang 5 tugas, ada yang bisa bantu?
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+              examples:
+                ok:
+                  $ref: '#/components/examples/TaskVenue'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /o/{slug}/tasks/{taskId}/catch:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    - $ref: '#/components/parameters/taskId'
+    post:
+      tags:
+      - tasks
+      summary: Tangkap tugas dari butuh_bantuan (+10 XP rescue)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveResult'
+              example:
+                task:
+                  id: 70000000-0000-4000-8000-000000000003
+                  boardId: d4e50000-0000-4000-8000-000000000010
+                  title: Booking venue GOR kampus
+                  description: Konfirmasi ke biro umum, bawa surat peminjaman
+                  col: dikerjain
+                  size: L
+                  position: 0
+                  assignee:
+                    id: b1000000-0000-4000-8000-000000000001
+                    displayName: Bima Saputra
+                    avatarColor: '#CCD2AB'
+                  dueDate: '2026-12-11'
+                  doneAt: null
+                  hot: true
+                  late: false
+                  createdAt: '2026-12-08T02:00:00Z'
+                  updatedAt: '2026-12-10T09:12:00Z'
+                xp:
+                  awards:
+                  - userId: d1000000-0000-4000-8000-000000000001
+                    points: 10
+                    reason: rescue
+                  me:
+                    total: 100
+                    week: 40
+                    level: Staf Gercep
+                    leveledUp: true
+                    newBadges:
+                    - penyelamat
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /o/{slug}/tasks/{taskId}/nudge:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    - $ref: '#/components/parameters/taskId'
+    post:
+      tags:
+      - notifications
+      summary: Colek pemilik kartu (maksimal 3 per kartu per hari)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message:
+                  type: string
+                  maxLength: 200
+            example:
+              message: ''
+      responses:
+        '201':
+          description: Colek terkirim
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Nudge'
+              example:
+                id: 412
+                taskId: 70000000-0000-4000-8000-000000000003
+                from:
+                  id: 0b1c2d3e-0000-4000-8000-000000000001
+                  displayName: Rara Anindita
+                  avatarColor: '#8DACBA'
+                to:
+                  id: b1000000-0000-4000-8000-000000000001
+                  displayName: Bima Saputra
+                  avatarColor: '#CCD2AB'
+                message: Kartu ini kangen kamu. Booking venue GOR kampus masih di Dikerjain.
+                remainingToday: 2
+                createdAt: '2026-12-11T05:02:00Z'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/NudgeLimit'
+  /o/{slug}/notifications:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    get:
+      tags:
+      - notifications
+      summary: Colek untuk saya (maksimal 30, terbaru dulu)
+      parameters:
+      - name: unread
+        in: query
+        schema:
+          type: boolean
+          default: false
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - unreadCount
+                - items
+                properties:
+                  unreadCount:
+                    type: integer
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Notification'
+              example:
+                unreadCount: 2
+                items:
+                - id: 412
+                  type: nudge
+                  from:
+                    id: 0b1c2d3e-0000-4000-8000-000000000001
+                    displayName: Rara Anindita
+                    avatarColor: '#8DACBA'
+                  task:
+                    id: 70000000-0000-4000-8000-000000000003
+                    title: Booking venue GOR kampus
+                    boardId: d4e50000-0000-4000-8000-000000000010
+                  message: Kartu ini kangen kamu. Booking venue GOR kampus masih di Dikerjain.
+                  createdAt: '2026-12-11T05:02:00Z'
+                  readAt: null
+  /o/{slug}/notifications/read:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    post:
+      tags:
+      - notifications
+      summary: Tandai colek sudah dibaca
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids:
+                  type: array
+                  items:
+                    type: integer
+                all:
+                  type: boolean
+            example:
+              ids:
+              - 412
+              - 410
+      responses:
+        '204':
+          description: OK
+  /o/{slug}/leaderboard:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    get:
+      tags:
+      - gamification
+      summary: Leaderboard XP tenant
+      parameters:
+      - name: period
+        in: query
+        schema:
+          type: string
+          enum:
+          - week
+          - all
+          default: week
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - period
+                - since
+                - entries
+                properties:
+                  period:
+                    type: string
+                    enum:
+                    - week
+                    - all
+                  since:
+                    type: string
+                    format: date-time
+                    nullable: true
+                  entries:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - rank
+                      - user
+                      - xp
+                      - level
+                      - tasksDone
+                      properties:
+                        rank:
+                          type: integer
+                        user:
+                          $ref: '#/components/schemas/UserBrief'
+                        xp:
+                          type: integer
+                        level:
+                          $ref: '#/components/schemas/LevelName'
+                        tasksDone:
+                          type: integer
+              example:
+                period: week
+                since: '2026-12-06T17:00:00Z'
+                entries:
+                - rank: 1
+                  user:
+                    id: 51000000-0000-4000-8000-000000000001
+                    displayName: Sinta Nuraini
+                    avatarColor: '#CE8690'
+                  xp: 320
+                  level: Andalan Divisi
+                  tasksDone: 7
+                - rank: 2
+                  user:
+                    id: 0b1c2d3e-0000-4000-8000-000000000001
+                    displayName: Rara Anindita
+                    avatarColor: '#8DACBA'
+                  xp: 260
+                  level: Staf Gercep
+                  tasksDone: 5
+                - rank: 3
+                  user:
+                    id: b1000000-0000-4000-8000-000000000001
+                    displayName: Bima Saputra
+                    avatarColor: '#CCD2AB'
+                  xp: 180
+                  level: Staf Gercep
+                  tasksDone: 3
+                - rank: 4
+                  user:
+                    id: d1000000-0000-4000-8000-000000000001
+                    displayName: Danu Pratama
+                    avatarColor: '#c49a87'
+                  xp: 90
+                  level: Staf Magang
+                  tasksDone: 2
+  /o/{slug}/members:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    get:
+      tags:
+      - admin
+      summary: Daftar anggota (email hanya untuk owner dan admin)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                - usage
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Member'
+                  usage:
+                    $ref: '#/components/schemas/Usage'
+              example:
+                items:
+                - user:
+                    id: 51000000-0000-4000-8000-000000000001
+                    displayName: Sinta Nuraini
+                    email: sinta@ui.ac.id
+                    avatarColor: '#CE8690'
+                  role: member
+                  division: Publikasi
+                  joinedAt: '2026-12-08T02:00:00Z'
+                  activeTasks: 2
+                usage:
+                  used: 12
+                  limit: 15
+  /o/{slug}/members/{userId}:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    - name: userId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      tags:
+      - gamification
+      summary: Profil anggota di tenant ini
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+              example:
+                user:
+                  id: 51000000-0000-4000-8000-000000000001
+                  displayName: Sinta Nuraini
+                  avatarColor: '#CE8690'
+                role: member
+                division: Publikasi
+                xp:
+                  total: 320
+                  week: 120
+                level:
+                  name: Andalan Divisi
+                  min: 300
+                  nextName: Legenda Sekre
+                  nextMin: 700
+                streakDays: 5
+                badges:
+                - code: gercep
+                  name: Gercep
+                  awardedAt: '2026-12-12T08:30:00Z'
+                stats:
+                  doneThisWeek: 7
+                  nudgedThisWeek: 1
+                  activeTasks: 2
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags:
+      - admin
+      summary: Ubah role (owner) atau divisi (owner, admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role:
+                  $ref: '#/components/schemas/Role'
+                division:
+                  type: string
+                  nullable: true
+            example:
+              role: admin
+              division: Acara
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags:
+      - admin
+      summary: Keluarkan anggota (owner) atau keluar sendiri
+      responses:
+        '204':
+          description: OK
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /o/{slug}/settings:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    get:
+      tags:
+      - admin
+      summary: Pengaturan, pemakaian kuota, dan fitur paket
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+              examples:
+                ok:
+                  $ref: '#/components/examples/SettingsFree'
+    patch:
+      tags:
+      - admin
+      summary: Ubah nama atau buat kode undangan baru (owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                rotateInviteCode:
+                  type: boolean
+            example:
+              rotateInviteCode: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+              examples:
+                ok:
+                  $ref: '#/components/examples/SettingsFree'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /o/{slug}/plan:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    put:
+      tags:
+      - admin
+      summary: Simulasi ganti paket tanpa pembayaran (owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - plan
+              properties:
+                plan:
+                  $ref: '#/components/schemas/Plan'
+            example:
+              plan: pro
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+              examples:
+                ok:
+                  $ref: '#/components/examples/SettingsFree'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /o/{slug}/log:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    get:
+      tags:
+      - admin
+      summary: Activity log tenant (dibatasi logDays paket)
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          default: 50
+          maximum: 100
+      - name: cursor
+        in: query
+        schema:
+          type: integer
+      - name: action
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                - nextCursor
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LogEntry'
+                  nextCursor:
+                    type: integer
+                    nullable: true
+              example:
+                items:
+                - id: 9031
+                  actor:
+                    id: 0b1c2d3e-0000-4000-8000-000000000001
+                    displayName: Rara Anindita
+                  action: access.denied
+                  targetType: task
+                  targetId: 9f020000-0000-4000-8000-000000000099
+                  meta:
+                    path: /api/o/fesbud-2026/tasks/9f020000-0000-4000-8000-000000000099
+                  createdAt: '2026-12-12T10:01:00Z'
+                - id: 9030
+                  actor:
+                    id: 51000000-0000-4000-8000-000000000001
+                    displayName: Sinta Nuraini
+                  action: task.moved
+                  targetType: task
+                  targetId: 70000000-0000-4000-8000-000000000007
+                  meta:
+                    from: review
+                    to: beres
+                    title: Open recruitment volunteer
+                  createdAt: '2026-12-12T08:30:00Z'
+                nextCursor: 9029
+  /o/{slug}/radar:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    get:
+      tags:
+      - gamification
+      summary: Workload Radar (paket dengan fitur radar; owner, admin, viewer)
+      parameters:
+      - name: from
+        in: query
+        schema:
+          type: string
+          format: date
+      - name: days
+        in: query
+        schema:
+          type: integer
+          default: 7
+          maximum: 14
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - days
+                - rows
+                - overloadThreshold
+                properties:
+                  days:
+                    type: array
+                    items:
+                      type: string
+                      format: date
+                  rows:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - user
+                      - perDay
+                      - activeTotal
+                      - overload
+                      properties:
+                        user:
+                          $ref: '#/components/schemas/UserBrief'
+                        perDay:
+                          type: array
+                          items:
+                            type: integer
+                        activeTotal:
+                          type: integer
+                        overload:
+                          type: boolean
+                  overloadThreshold:
+                    type: integer
+              example:
+                days:
+                - '2026-12-14'
+                - '2026-12-15'
+                - '2026-12-16'
+                - '2026-12-17'
+                - '2026-12-18'
+                - '2026-12-19'
+                - '2026-12-20'
+                rows:
+                - user:
+                    id: b1000000-0000-4000-8000-000000000001
+                    displayName: Bima Saputra
+                    avatarColor: '#CCD2AB'
+                  perDay:
+                  - 3
+                  - 5
+                  - 6
+                  - 5
+                  - 4
+                  - 2
+                  - 1
+                  activeTotal: 6
+                  overload: true
+                - user:
+                    id: d1000000-0000-4000-8000-000000000001
+                    displayName: Danu Pratama
+                    avatarColor: '#c49a87'
+                  perDay:
+                  - 0
+                  - 1
+                  - 1
+                  - 0
+                  - 1
+                  - 0
+                  - 0
+                  activeTotal: 1
+                  overload: false
+                overloadThreshold: 4
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /o/{slug}/_demo/inspector:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    get:
+      tags:
+      - demo
+      summary: Isolation Inspector (hanya saat DEMO_MODE=true)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  org:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      name:
+                        type: string
+                  me:
+                    type: object
+                    properties:
+                      displayName:
+                        type: string
+                      role:
+                        $ref: '#/components/schemas/Role'
+                  session:
+                    type: object
+                    properties:
+                      dbRole:
+                        type: string
+                      appOrgId:
+                        type: string
+                      rlsEnabled:
+                        type: boolean
+                  tables:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        visible:
+                          type: integer
+                        totalInDb:
+                          type: integer
+                  lastDenied:
+                    type: object
+                    nullable: true
+                    properties:
+                      path:
+                        type: string
+                      status:
+                        type: integer
+                      at:
+                        type: string
+                        format: date-time
+              example:
+                org:
+                  id: 7c1e9a40-0000-4000-8000-0000000000b2
+                  name: Panitia Festival Budaya 2026
+                me:
+                  displayName: Rara Anindita
+                  role: member
+                session:
+                  dbRole: kerjain_app
+                  appOrgId: 7c1e9a40-0000-4000-8000-0000000000b2
+                  rlsEnabled: true
+                tables:
+                - name: tasks
+                  visible: 23
+                  totalInDb: 61
+                - name: boards
+                  visible: 2
+                  totalInDb: 5
+                - name: xp_ledger
+                  visible: 48
+                  totalInDb: 130
+                lastDenied:
+                  path: /api/o/fesbud-2026/tasks/9f020000-0000-4000-8000-000000000099
+                  status: 404
+                  at: '2026-12-12T10:01:00Z'
+        '404':
+          $ref: '#/components/responses/NotFound'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    slug:
+      name: slug
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^[a-z0-9-]{3,40}$
+      example: fesbud-2026
+    taskId:
+      name: taskId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    Role:
+      type: string
+      enum:
+      - owner
+      - admin
+      - member
+      - viewer
+    Plan:
+      type: string
+      enum:
+      - free
+      - pro
+      - kampus
+    TaskColumn:
+      type: string
+      enum:
+      - ide
+      - dikerjain
+      - review
+      - beres
+      - butuh_bantuan
+    TaskSize:
+      type: string
+      enum:
+      - S
+      - M
+      - L
+    LevelName:
+      type: string
+      enum:
+      - Staf Magang
+      - Staf Gercep
+      - Andalan Divisi
+      - Legenda Sekre
+    XpReason:
+      type: string
+      enum:
+      - task_done
+      - early_bonus
+      - rescue
+      - review
+      - late_penalty
+    Features:
+      type: object
+      properties:
+        radar:
+          type: boolean
+        badges:
+          type: boolean
+        panic:
+          type: boolean
+        guest:
+          type: boolean
+        recap:
+          type: boolean
+    Usage:
+      type: object
+      required:
+      - used
+      - limit
+      properties:
+        used:
+          type: integer
+        limit:
+          type: integer
+          nullable: true
+          description: null berarti tak terbatas
+    User:
+      type: object
+      required:
+      - id
+      - email
+      - displayName
+      - avatarColor
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        displayName:
+          type: string
+        avatarColor:
+          type: string
+    UserBrief:
+      type: object
+      required:
+      - id
+      - displayName
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        avatarColor:
+          type: string
+        email:
+          type: string
+          format: email
+    AuthResponse:
+      type: object
+      required:
+      - token
+      - user
+      properties:
+        token:
+          type: string
+        user:
+          $ref: '#/components/schemas/User'
+    Org:
+      type: object
+      required:
+      - id
+      - slug
+      - name
+      - plan
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        name:
+          type: string
+        plan:
+          $ref: '#/components/schemas/Plan'
+        inviteCode:
+          type: string
+          description: Hanya untuk owner dan admin
+    Membership:
+      type: object
+      required:
+      - org
+      - role
+      properties:
+        org:
+          $ref: '#/components/schemas/Org'
+        role:
+          $ref: '#/components/schemas/Role'
+    OrgWithRole:
+      $ref: '#/components/schemas/Membership'
+    Home:
+      type: object
+      properties:
+        org:
+          $ref: '#/components/schemas/Org'
+        myRole:
+          $ref: '#/components/schemas/Role'
+        features:
+          $ref: '#/components/schemas/Features'
+        nextEvent:
+          type: object
+          nullable: true
+          properties:
+            boardId:
+              type: string
+              format: uuid
+            eventName:
+              type: string
+            eventDate:
+              type: string
+              format: date
+            daysLeft:
+              type: integer
+        myTasks:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+              boardId:
+                type: string
+                format: uuid
+              title:
+                type: string
+              col:
+                $ref: '#/components/schemas/TaskColumn'
+              size:
+                $ref: '#/components/schemas/TaskSize'
+              dueDate:
+                type: string
+                format: date
+                nullable: true
+              hot:
+                type: boolean
+        top3:
+          type: array
+          items:
+            type: object
+            properties:
+              rank:
+                type: integer
+              user:
+                $ref: '#/components/schemas/UserBrief'
+              xp:
+                type: integer
+        unreadNotifications:
+          type: integer
+    Board:
+      type: object
+      required:
+      - id
+      - name
+      - daysLeft
+      - panicMode
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        eventName:
+          type: string
+          nullable: true
+        eventDate:
+          type: string
+          format: date
+          nullable: true
+        daysLeft:
+          type: integer
+          nullable: true
+        panicMode:
+          type: boolean
+        archivedAt:
+          type: string
+          format: date-time
+          nullable: true
+        taskCounts:
+          type: object
+          additionalProperties:
+            type: integer
+    Task:
+      type: object
+      required:
+      - id
+      - boardId
+      - title
+      - col
+      - size
+      - position
+      - assignee
+      - dueDate
+      - doneAt
+      - hot
+      - late
+      - createdAt
+      - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        boardId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type: string
+          nullable: true
+        col:
+          $ref: '#/components/schemas/TaskColumn'
+        size:
+          $ref: '#/components/schemas/TaskSize'
+        position:
+          type: integer
+        assignee:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          nullable: true
+        dueDate:
+          type: string
+          format: date
+          nullable: true
+        doneAt:
+          type: string
+          format: date-time
+          nullable: true
+        hot:
+          type: boolean
+          description: Belum beres dan dueDate maksimal besok
+        late:
+          type: boolean
+          description: Belum beres dan dueDate sudah lewat
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    BoardDetail:
+      type: object
+      required:
+      - board
+      - columns
+      - members
+      properties:
+        board:
+          $ref: '#/components/schemas/Board'
+        columns:
+          type: array
+          items:
+            type: object
+            required:
+            - key
+            - label
+            - tasks
+            properties:
+              key:
+                $ref: '#/components/schemas/TaskColumn'
+              label:
+                type: string
+              tasks:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Task'
+        members:
+          type: array
+          items:
+            allOf:
+            - $ref: '#/components/schemas/UserBrief'
+            - type: object
+              properties:
+                role:
+                  $ref: '#/components/schemas/Role'
+    MoveResult:
+      type: object
+      required:
+      - task
+      - xp
+      properties:
+        task:
+          $ref: '#/components/schemas/Task'
+        xp:
+          type: object
+          nullable: true
+          properties:
+            awards:
+              type: array
+              items:
+                type: object
+                properties:
+                  userId:
+                    type: string
+                    format: uuid
+                  points:
+                    type: integer
+                  reason:
+                    $ref: '#/components/schemas/XpReason'
+            me:
+              type: object
+              properties:
+                total:
+                  type: integer
+                week:
+                  type: integer
+                level:
+                  $ref: '#/components/schemas/LevelName'
+                leveledUp:
+                  type: boolean
+                newBadges:
+                  type: array
+                  items:
+                    type: string
+    Nudge:
+      type: object
+      properties:
+        id:
+          type: integer
+        taskId:
+          type: string
+          format: uuid
+        from:
+          $ref: '#/components/schemas/UserBrief'
+        to:
+          $ref: '#/components/schemas/UserBrief'
+        message:
+          type: string
+        remainingToday:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+    Notification:
+      type: object
+      properties:
+        id:
+          type: integer
+        type:
+          type: string
+          enum:
+          - nudge
+        from:
+          $ref: '#/components/schemas/UserBrief'
+        task:
+          type: object
+          properties:
+            id:
+              type: string
+              format: uuid
+            title:
+              type: string
+            boardId:
+              type: string
+              format: uuid
+        message:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        readAt:
+          type: string
+          format: date-time
+          nullable: true
+    Member:
+      type: object
+      properties:
+        user:
+          $ref: '#/components/schemas/UserBrief'
+        role:
+          $ref: '#/components/schemas/Role'
+        division:
+          type: string
+          nullable: true
+        joinedAt:
+          type: string
+          format: date-time
+        activeTasks:
+          type: integer
+    Profile:
+      type: object
+      properties:
+        user:
+          $ref: '#/components/schemas/UserBrief'
+        role:
+          $ref: '#/components/schemas/Role'
+        division:
+          type: string
+          nullable: true
+        xp:
+          type: object
+          properties:
+            total:
+              type: integer
+            week:
+              type: integer
+        level:
+          type: object
+          properties:
+            name:
+              $ref: '#/components/schemas/LevelName'
+            min:
+              type: integer
+            nextName:
+              type: string
+              nullable: true
+            nextMin:
+              type: integer
+              nullable: true
+        streakDays:
+          type: integer
+        badges:
+          type: array
+          items:
+            type: object
+            properties:
+              code:
+                type: string
+                enum:
+                - gercep
+                - penyelamat
+                - kalong
+                - anti_molor
+                - tukang_review
+              name:
+                type: string
+              awardedAt:
+                type: string
+                format: date-time
+        stats:
+          type: object
+          properties:
+            doneThisWeek:
+              type: integer
+            nudgedThisWeek:
+              type: integer
+            activeTasks:
+              type: integer
+    Settings:
+      type: object
+      properties:
+        org:
+          $ref: '#/components/schemas/Org'
+        usage:
+          type: object
+          properties:
+            boards:
+              $ref: '#/components/schemas/Usage'
+            members:
+              $ref: '#/components/schemas/Usage'
+        plan:
+          type: object
+          properties:
+            name:
+              $ref: '#/components/schemas/Plan'
+            logDays:
+              type: integer
+            features:
+              $ref: '#/components/schemas/Features'
+    LogEntry:
+      type: object
+      properties:
+        id:
+          type: integer
+        actor:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          nullable: true
+        action:
+          type: string
+        targetType:
+          type: string
+          nullable: true
+        targetId:
+          type: string
+          nullable: true
+        meta:
+          type: object
+          additionalProperties: true
+        createdAt:
+          type: string
+          format: date-time
+    Error:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          - message
+          properties:
+            code:
+              type: string
+              enum:
+              - VALIDATION_FAILED
+              - NOT_AUTHENTICATED
+              - INVALID_CREDENTIALS
+              - FORBIDDEN_ROLE
+              - QUOTA_BOARDS
+              - QUOTA_MEMBERS
+              - FEATURE_NOT_IN_PLAN
+              - NOT_FOUND
+              - INVITE_NOT_FOUND
+              - EMAIL_TAKEN
+              - SLUG_TAKEN
+              - LAST_OWNER
+              - NUDGE_LIMIT
+              - INTERNAL
+            message:
+              type: string
+            details:
+              type: object
+              additionalProperties: true
+  responses:
+    ValidationFailed:
+      description: Body tidak valid
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: VALIDATION_FAILED
+              message: Ada isian yang belum benar.
+              details:
+                fields:
+                  slug: Hanya huruf kecil, angka, dan tanda hubung
+    Unauthorized:
+      description: Belum masuk atau kredensial salah
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: INVALID_CREDENTIALS
+              message: Email atau password salah.
+    Forbidden:
+      description: Role tidak cukup, kuota habis, atau fitur bukan bagian paket
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: QUOTA_BOARDS
+              message: Kuota board paket Free sudah penuh (2 dari 2). Arsipkan board lama atau upgrade ke Pro.
+              details:
+                used: 2
+                limit: 2
+                plan: free
+    NotFound:
+      description: Tidak ada, atau milik tenant lain
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: NOT_FOUND
+              message: Data tidak ditemukan.
+    Conflict:
+      description: Bentrok dengan data yang ada
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: SLUG_TAKEN
+              message: Slug ini sudah dipakai organisasi lain.
+    NudgeLimit:
+      description: Batas colek harian tercapai
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: NUDGE_LIMIT
+              message: Kartu ini sudah dicolek 3 kali hari ini. Kasih napas dulu ya.
+              details:
+                limit: 3
+  examples:
+    AuthOk:
+      value:
+        token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.contoh.tanda-tangan
+        user:
+          id: 0b1c2d3e-0000-4000-8000-000000000001
+          email: rara@ui.ac.id
+          displayName: Rara Anindita
+          avatarColor: '#8DACBA'
+    BoardAcara:
+      value:
+        id: d4e50000-0000-4000-8000-000000000010
+        name: Acara Utama
+        eventName: Festival Budaya
+        eventDate: '2026-12-22'
+        daysLeft: 12
+        panicMode: false
+        archivedAt: null
+        taskCounts:
+          ide: 2
+          dikerjain: 3
+          review: 1
+          beres: 1
+          butuh_bantuan: 0
+    TaskMerch:
+      value:
+        id: 70000000-0000-4000-8000-000000000001
+        boardId: d4e50000-0000-4000-8000-000000000010
+        title: Konsep merch kaos panitia
+        description: null
+        col: ide
+        size: M
+        position: 0
+        assignee:
+          id: d1000000-0000-4000-8000-000000000001
+          displayName: Danu Pratama
+          avatarColor: '#c49a87'
+        dueDate: '2026-12-27'
+        doneAt: null
+        hot: false
+        late: false
+        createdAt: '2026-12-10T13:00:00Z'
+        updatedAt: '2026-12-10T13:00:00Z'
+    TaskVenue:
+      value:
+        id: 70000000-0000-4000-8000-000000000003
+        boardId: d4e50000-0000-4000-8000-000000000010
+        title: Booking venue GOR kampus
+        description: Konfirmasi ke biro umum, bawa surat peminjaman
+        col: dikerjain
+        size: L
+        position: 0
+        assignee:
+          id: b1000000-0000-4000-8000-000000000001
+          displayName: Bima Saputra
+          avatarColor: '#CCD2AB'
+        dueDate: '2026-12-11'
+        doneAt: null
+        hot: true
+        late: false
+        createdAt: '2026-12-08T02:00:00Z'
+        updatedAt: '2026-12-10T09:12:00Z'
+    MoveBeres:
+      value:
+        task:
+          id: 70000000-0000-4000-8000-000000000004
+          boardId: d4e50000-0000-4000-8000-000000000010
+          title: Desain poster utama
+          description: Ukuran A3 dan IG feed
+          col: beres
+          size: M
+          position: 0
+          assignee:
+            id: 51000000-0000-4000-8000-000000000001
+            displayName: Sinta Nuraini
+            avatarColor: '#CE8690'
+          dueDate: '2026-12-14'
+          doneAt: '2026-12-12T08:30:00Z'
+          hot: false
+          late: false
+          createdAt: '2026-12-09T02:00:00Z'
+          updatedAt: '2026-12-12T08:30:00Z'
+        xp:
+          awards:
+          - userId: 51000000-0000-4000-8000-000000000001
+            points: 25
+            reason: task_done
+          - userId: 51000000-0000-4000-8000-000000000001
+            points: 5
+            reason: early_bonus
+          me:
+            total: 350
+            week: 120
+            level: Andalan Divisi
+            leveledUp: false
+            newBadges:
+            - gercep
+    SettingsFree:
+      value:
+        org:
+          id: 7c1e9a40-0000-4000-8000-0000000000b2
+          slug: fesbud-2026
+          name: Panitia Festival Budaya 2026
+          plan: free
+          inviteCode: FESBUD-7Q2K
+        usage:
+          boards:
+            used: 2
+            limit: 2
+          members:
+            used: 12
+            limit: 15
+        plan:
+          name: free
+          logDays: 7
+          features:
+            radar: false
+            badges: false
+            panic: false
+            guest: false
+            recap: false
