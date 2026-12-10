@@ -114,6 +114,8 @@ paths:
               examples:
                 ok:
                   $ref: '#/components/examples/AuthOk'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
   /auth/me:
@@ -201,6 +203,8 @@ paths:
                 role: owner
         '400':
           $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '409':
           $ref: '#/components/responses/Conflict'
   /orgs/join:
@@ -235,6 +239,8 @@ paths:
                   name: Panitia Festival Budaya 2026
                   plan: free
                 role: member
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -512,6 +518,8 @@ paths:
               examples:
                 ok:
                   $ref: '#/components/examples/BoardAcara'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -578,6 +586,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /o/{slug}/tasks/{taskId}:
     parameters:
     - $ref: '#/components/parameters/slug'
@@ -675,6 +685,8 @@ paths:
                   $ref: '#/components/examples/TaskVenue'
         '400':
           $ref: '#/components/responses/ValidationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
     delete:
@@ -726,6 +738,8 @@ paths:
                   $ref: '#/components/examples/MoveBeres'
         '400':
           $ref: '#/components/responses/ValidationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /o/{slug}/tasks/{taskId}/throw:
@@ -758,6 +772,10 @@ paths:
               examples:
                 ok:
                   $ref: '#/components/examples/TaskVenue'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /o/{slug}/tasks/{taskId}/catch:
@@ -785,9 +803,9 @@ paths:
                   size: L
                   position: 0
                   assignee:
-                    id: b1000000-0000-4000-8000-000000000001
-                    displayName: Bima Saputra
-                    avatarColor: '#CCD2AB'
+                    id: d1000000-0000-4000-8000-000000000001
+                    displayName: Danu Pratama
+                    avatarColor: '#c49a87'
                   dueDate: '2026-12-11'
                   doneAt: null
                   hot: true
@@ -808,6 +826,8 @@ paths:
                     - penyelamat
         '400':
           $ref: '#/components/responses/ValidationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /o/{slug}/tasks/{taskId}/nudge:
@@ -853,6 +873,8 @@ paths:
                 createdAt: '2026-12-11T05:02:00Z'
         '400':
           $ref: '#/components/responses/ValidationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '429':
@@ -930,6 +952,8 @@ paths:
       responses:
         '204':
           description: OK
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
   /o/{slug}/leaderboard:
     parameters:
     - $ref: '#/components/parameters/slug'
@@ -1024,6 +1048,10 @@ paths:
                   xp: 90
                   level: Staf Magang
                   tasksDone: 2
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /o/{slug}/members:
     parameters:
     - $ref: '#/components/parameters/slug'
@@ -1134,8 +1162,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Member'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
     delete:
@@ -1147,6 +1179,8 @@ paths:
           description: OK
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
   /o/{slug}/settings:
@@ -1193,6 +1227,8 @@ paths:
               examples:
                 ok:
                   $ref: '#/components/examples/SettingsFree'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '403':
           $ref: '#/components/responses/Forbidden'
   /o/{slug}/plan:
@@ -1225,6 +1261,8 @@ paths:
               examples:
                 ok:
                   $ref: '#/components/examples/SettingsFree'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '403':
           $ref: '#/components/responses/Forbidden'
   /o/{slug}/log:
@@ -1292,6 +1330,8 @@ paths:
                     title: Open recruitment volunteer
                   createdAt: '2026-12-12T08:30:00Z'
                 nextCursor: 9029
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
   /o/{slug}/radar:
     parameters:
     - $ref: '#/components/parameters/slug'
@@ -1389,6 +1429,8 @@ paths:
                   activeTotal: 1
                   overload: false
                 overloadThreshold: 4
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '403':
           $ref: '#/components/responses/Forbidden'
   /o/{slug}/_demo/inspector:
@@ -1771,8 +1813,21 @@ components:
         position:
           type: integer
         assignee:
-          allOf:
-          - $ref: '#/components/schemas/UserBrief'
+          type: object
+          required:
+          - id
+          - displayName
+          properties:
+            id:
+              type: string
+              format: uuid
+            displayName:
+              type: string
+            avatarColor:
+              type: string
+            email:
+              type: string
+              format: email
           nullable: true
         dueDate:
           type: string
@@ -2019,8 +2074,21 @@ components:
         id:
           type: integer
         actor:
-          allOf:
-          - $ref: '#/components/schemas/UserBrief'
+          type: object
+          required:
+          - id
+          - displayName
+          properties:
+            id:
+              type: string
+              format: uuid
+            displayName:
+              type: string
+            avatarColor:
+              type: string
+            email:
+              type: string
+              format: email
           nullable: true
         action:
           type: string
