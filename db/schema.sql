@@ -195,8 +195,9 @@ BEGIN
   IF app_user() IS NULL THEN RAISE EXCEPTION 'NOT_AUTHENTICATED'; END IF;
   SELECT id INTO v_org FROM organizations WHERE invite_code = upper(p_code);
   IF v_org IS NULL THEN RAISE EXCEPTION 'INVITE_NOT_FOUND'; END IF;
-  INSERT INTO memberships (org_id, user_id, role) VALUES (v_org, app_user(), 'member')
-  ON CONFLICT DO NOTHING;
+  -- sudah anggota: jangan INSERT, karena trigger kuota jalan sebelum ON CONFLICT dan akan menolak org yang penuh
+  IF EXISTS (SELECT 1 FROM memberships WHERE org_id = v_org AND user_id = app_user()) THEN RETURN v_org; END IF;
+  INSERT INTO memberships (org_id, user_id, role) VALUES (v_org, app_user(), 'member');
   RETURN v_org;
 END $$;
 
@@ -207,6 +208,9 @@ CREATE OR REPLACE FUNCTION enforce_quota() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE v_limit int; v_used int;
 BEGIN
+  -- Kunci baris organisasi supaya dua INSERT bersamaan tidak sama-sama lolos di slot terakhir:
+  -- yang kedua menunggu yang pertama selesai, lalu menghitung ulang.
+  PERFORM 1 FROM organizations WHERE id = NEW.org_id FOR UPDATE;
   IF TG_TABLE_NAME = 'boards' THEN
     SELECT pl.max_boards INTO v_limit FROM organizations o JOIN plan_limits pl ON pl.plan = o.plan WHERE o.id = NEW.org_id;
     SELECT count(*) INTO v_used FROM boards WHERE org_id = NEW.org_id AND archived_at IS NULL;
