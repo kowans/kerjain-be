@@ -30,6 +30,7 @@ tags:
 - name: notifications
 - name: admin
 - name: demo
+- name: guest
 paths:
   /auth/register:
     post:
@@ -584,6 +585,122 @@ paths:
                   $ref: '#/components/examples/TaskMerch'
         '400':
           $ref: '#/components/responses/ValidationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /o/{slug}/boards/{boardId}/recap:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    - $ref: '#/components/parameters/boardId'
+    get:
+      tags:
+      - boards
+      summary: Rekap acara per board (paket dengan fitur recap; semua role)
+      description: 'Terbuka kalau tanggal acara sudah lewat (daysLeft < 0) ATAU board sudah diarsipkan. Selain itu 409 RECAP_NOT_READY.
+        Paket tanpa fitur recap: 403 FEATURE_NOT_IN_PLAN.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Recap'
+              example:
+                board:
+                  id: e1000000-0000-4000-8000-000000000001
+                  name: Proker Desember
+                  eventName: Seminar Karier
+                  eventDate: '2026-12-19'
+                totals:
+                  tasksDone: 14
+                  tasksTotal: 16
+                  xp: 465
+                members:
+                - user:
+                    id: 4a000000-0000-4000-8000-000000000001
+                    displayName: Maya Lestari
+                    avatarColor: '#A47864'
+                  tasksDone: 8
+                  xp: 240
+                  topBadge:
+                    code: penyelamat
+                    name: Penyelamat
+                - user:
+                    id: a1000000-0000-4000-8000-000000000001
+                    displayName: Andi Wijaya
+                    avatarColor: '#777F5D'
+                  tasksDone: 4
+                  xp: 160
+                  topBadge:
+                    code: tukang_review
+                    name: Tukang Review
+                - user:
+                    id: 0b1c2d3e-0000-4000-8000-000000000001
+                    displayName: Rara Anindita
+                    avatarColor: '#8DACBA'
+                  tasksDone: 2
+                  xp: 65
+                  topBadge: null
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/RecapNotReady'
+  /o/{slug}/boards/{boardId}/guest-link:
+    parameters:
+    - $ref: '#/components/parameters/slug'
+    - $ref: '#/components/parameters/boardId'
+    get:
+      tags:
+      - guest
+      summary: Status link tamu board (paket dengan fitur guest; owner, admin)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GuestLink'
+              examples:
+                aktif:
+                  value: &id001
+                    enabled: true
+                    token: q7Zr0mXc2b9Vt4LkPw8sYhN1uE6aJdFgTo3iRy5KxQc
+                    createdAt: '2026-12-12T09:10:00Z'
+                belum_ada:
+                  value:
+                    enabled: false
+                    token: null
+                    createdAt: null
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags:
+      - guest
+      summary: Buat link tamu, atau ganti token kalau sudah ada (token lama langsung mati)
+      responses:
+        '201':
+          description: Link dibuat
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GuestLink'
+              example: *id001
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - guest
+      summary: Cabut link tamu (tetap 204 kalau memang belum ada)
+      responses:
+        '204':
+          description: Dicabut
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -1433,6 +1550,63 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /guest/{token}:
+    parameters:
+    - name: token
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 43
+        maxLength: 43
+    get:
+      tags:
+      - guest
+      security: []
+      summary: Papan baca-saja untuk tamu (tanpa login, tanpa header Authorization)
+      description: 'Token salah, sudah dicabut, atau organisasinya tidak lagi punya fitur guest: semua dibalas 404 NOT_FOUND,
+        supaya tidak ada petunjuk token mana yang pernah ada.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GuestBoard'
+              example:
+                org:
+                  name: HIMA Informatika
+                board:
+                  id: e1000000-0000-4000-8000-000000000001
+                  name: Proker Desember
+                  eventName: Seminar Karier
+                  eventDate: '2026-12-19'
+                  daysLeft: 7
+                  panicMode: false
+                  archivedAt: null
+                columns:
+                - key: dikerjain
+                  label: Dikerjain
+                  tasks:
+                  - id: 71000000-0000-4000-8000-000000000001
+                    boardId: e1000000-0000-4000-8000-000000000001
+                    title: Hubungi 3 pembicara alumni
+                    description: null
+                    col: dikerjain
+                    size: L
+                    position: 0
+                    assignee:
+                      id: a1000000-0000-4000-8000-000000000001
+                      displayName: Andi Wijaya
+                      avatarColor: '#777F5D'
+                    dueDate: '2026-12-12'
+                    doneAt: null
+                    hot: true
+                    late: false
+                    createdAt: '2026-12-10T02:00:00Z'
+                    updatedAt: '2026-12-10T02:00:00Z'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /o/{slug}/_demo/inspector:
     parameters:
     - $ref: '#/components/parameters/slug'
@@ -1537,6 +1711,13 @@ components:
       example: fesbud-2026
     taskId:
       name: taskId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    boardId:
+      name: boardId
       in: path
       required: true
       schema:
@@ -1778,6 +1959,10 @@ components:
           type: object
           additionalProperties:
             type: integer
+        recapAvailable:
+          type: boolean
+          description: 'true kalau rekap acara boleh dibuka: paket punya fitur recap DAN (tanggal acara sudah lewat, daysLeft
+            < 0, ATAU board sudah diarsipkan). Dipakai frontend untuk memunculkan tombol "Lihat rekap".'
     Task:
       type: object
       required:
@@ -1858,7 +2043,7 @@ components:
       properties:
         board:
           $ref: '#/components/schemas/Board'
-        columns:
+        columns: &id002
           type: array
           items:
             type: object
@@ -2131,12 +2316,120 @@ components:
               - SLUG_TAKEN
               - LAST_OWNER
               - NUDGE_LIMIT
+              - RECAP_NOT_READY
               - INTERNAL
             message:
               type: string
             details:
               type: object
               additionalProperties: true
+    GuestLink:
+      type: object
+      required:
+      - enabled
+      - token
+      - createdAt
+      properties:
+        enabled:
+          type: boolean
+        token:
+          type: string
+          nullable: true
+          description: '43 karakter base64url acak (32 byte). null kalau belum ada atau sudah dicabut. Halaman tamu di frontend:
+            /tamu/{token}.'
+        createdAt:
+          type: string
+          format: date-time
+          nullable: true
+    GuestBoard:
+      type: object
+      required:
+      - org
+      - board
+      - columns
+      description: Sama seperti BoardDetail tetapi tanpa members, tanpa email, dan tanpa taskCounts/recapAvailable. Baca-saja.
+      properties:
+        org:
+          type: object
+          required:
+          - name
+          properties:
+            name:
+              type: string
+        board:
+          $ref: '#/components/schemas/Board'
+        columns: *id002
+    Recap:
+      type: object
+      required:
+      - board
+      - totals
+      - members
+      properties:
+        board:
+          type: object
+          required:
+          - id
+          - name
+          - eventName
+          - eventDate
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+            eventName:
+              type: string
+              nullable: true
+            eventDate:
+              type: string
+              format: date
+              nullable: true
+        totals:
+          type: object
+          required:
+          - tasksDone
+          - tasksTotal
+          - xp
+          properties:
+            tasksDone:
+              type: integer
+              description: tugas di board ini yang ada di kolom beres
+            tasksTotal:
+              type: integer
+            xp:
+              type: integer
+              description: jumlah xp_ledger yang task-nya ada di board ini
+        members:
+          type: array
+          description: Anggota yang punya tugas beres atau XP di board ini, urut XP terbesar dulu.
+          items:
+            type: object
+            required:
+            - user
+            - tasksDone
+            - xp
+            - topBadge
+            properties:
+              user:
+                $ref: '#/components/schemas/UserBrief'
+              tasksDone:
+                type: integer
+              xp:
+                type: integer
+              topBadge:
+                type: object
+                nullable: true
+                required:
+                - code
+                - name
+                description: Badge terakhir yang didapat anggota di tenant ini; null kalau belum punya.
+                properties:
+                  code:
+                    type: string
+                  name:
+                    type: string
   responses:
     ValidationFailed:
       description: Body tidak valid
@@ -2207,6 +2500,19 @@ components:
               message: Kartu ini sudah dicolek 3 kali hari ini. Kasih napas dulu ya.
               details:
                 limit: 3
+    RecapNotReady:
+      description: 'Rekap belum bisa dibuka: acara belum lewat dan board belum diarsipkan'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: RECAP_NOT_READY
+              message: Rekap terbuka setelah hari H atau setelah board diarsipkan.
+              details:
+                daysLeft: 7
+                archived: false
   examples:
     AuthOk:
       value:

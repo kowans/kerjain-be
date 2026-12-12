@@ -9,7 +9,7 @@ import { Tenant, tenantRoute } from '../middleware/tenant';
 // INGAT: setiap query memberships di sini difilter m.org_id = org aktif (lihat README).
 export const peopleRouter = Router();
 
-const BADGE_NAMES: Record<string, string> = {
+export const BADGE_NAMES: Record<string, string> = {
   gercep: 'Gercep', penyelamat: 'Penyelamat', kalong: 'Kalong', anti_molor: 'Anti Molor', tukang_review: 'Tukang Review',
 };
 const brief = (r: any, withEmail = false) => ({

@@ -7,6 +7,7 @@ import { authRouter } from './routes/auth';
 import { boardsRouter } from './routes/boards';
 import { adminRouter } from './routes/admin';
 import { helpRouter } from './routes/help';
+import { guestRouter, publicGuestRouter } from './routes/guest';
 import { insightRouter } from './routes/insight';
 import { orgsRouter } from './routes/orgs';
 import { peopleRouter } from './routes/people';
@@ -18,8 +19,10 @@ app.use(express.json({ limit: '100kb' }));
 
 app.get('/api/health', (_req, res) => { res.json({ ok: true }); });
 app.use('/api/auth', authRouter);
+// Halaman tamu: satu-satunya route data tanpa login (token link tamu)
+app.use('/api', publicGuestRouter);
 // Semua route di bawah ini wajib login
-app.use('/api', requireAuth, orgsRouter, boardsRouter, tasksRouter, peopleRouter, adminRouter, helpRouter, insightRouter);
+app.use('/api', requireAuth, orgsRouter, boardsRouter, tasksRouter, peopleRouter, adminRouter, helpRouter, insightRouter, guestRouter);
 
 app.use('/api', (_req, _res, next) => next(new ApiError('NOT_FOUND')));
 

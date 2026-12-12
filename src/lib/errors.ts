@@ -1,12 +1,12 @@
 export type ErrorCode =
   | 'VALIDATION_FAILED' | 'NOT_AUTHENTICATED' | 'INVALID_CREDENTIALS' | 'FORBIDDEN_ROLE'
   | 'QUOTA_BOARDS' | 'QUOTA_MEMBERS' | 'FEATURE_NOT_IN_PLAN' | 'NOT_FOUND' | 'INVITE_NOT_FOUND'
-  | 'EMAIL_TAKEN' | 'SLUG_TAKEN' | 'LAST_OWNER' | 'NUDGE_LIMIT' | 'INTERNAL';
+  | 'EMAIL_TAKEN' | 'SLUG_TAKEN' | 'LAST_OWNER' | 'RECAP_NOT_READY' | 'NUDGE_LIMIT' | 'INTERNAL';
 
 const STATUS: Record<ErrorCode, number> = {
   VALIDATION_FAILED: 400, NOT_AUTHENTICATED: 401, INVALID_CREDENTIALS: 401, FORBIDDEN_ROLE: 403,
   QUOTA_BOARDS: 403, QUOTA_MEMBERS: 403, FEATURE_NOT_IN_PLAN: 403, NOT_FOUND: 404, INVITE_NOT_FOUND: 404,
-  EMAIL_TAKEN: 409, SLUG_TAKEN: 409, LAST_OWNER: 409, NUDGE_LIMIT: 429, INTERNAL: 500,
+  EMAIL_TAKEN: 409, SLUG_TAKEN: 409, LAST_OWNER: 409, RECAP_NOT_READY: 409, NUDGE_LIMIT: 429, INTERNAL: 500,
 };
 
 const DEFAULT_MESSAGE: Partial<Record<ErrorCode, string>> = {
@@ -19,6 +19,7 @@ const DEFAULT_MESSAGE: Partial<Record<ErrorCode, string>> = {
   SLUG_TAKEN: 'Slug ini sudah dipakai organisasi lain.',
   QUOTA_BOARDS: 'Kuota board paket ini sudah penuh.',
   QUOTA_MEMBERS: 'Kuota anggota paket ini sudah penuh.',
+  RECAP_NOT_READY: 'Rekap terbuka setelah hari H atau setelah board diarsipkan.',
   INTERNAL: 'Ada yang error di server. Coba lagi sebentar.',
 };
 

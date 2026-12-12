@@ -57,8 +57,8 @@ db/schema.sql, db/seed.sql
    (lihat `routes/tasks.ts`); `tenantRoute` menulisnya di transaksi terpisah.
 
 ## Endpoint yang sudah ada vs belum
-Semua 31 operasi di `openapi.yaml` sudah ada: auth, orgs, boards, tasks (+ move/XP), throw/catch, colek & notifikasi,
-leaderboard, anggota & role, pengaturan, ganti paket, activity log, radar, Isolation Inspector.
+Semua 36 operasi di `openapi.yaml` sudah ada: auth, orgs, boards, tasks (+ move/XP), throw/catch, colek & notifikasi,
+leaderboard, anggota & role, pengaturan, ganti paket, activity log, radar, Isolation Inspector, Link Tamu, Rekap Acara.
 
 Aturan role:
 - Ubah role: hanya Ketua (owner). Admin hanya boleh ubah divisi. Ketua terakhir tidak bisa turun/keluar (`LAST_OWNER`).
@@ -70,6 +70,11 @@ Aturan role:
   Baris dikunci (`FOR UPDATE`) supaya dua orang yang menangkap bersamaan tidak sama-sama dapat XP. Batas colek juga begitu.
 - Isolation Inspector: `visible` dihitung lewat koneksi `kerjain_app` (kena RLS), `totalInDb` lewat `ADMIN_DATABASE_URL`.
   Kalau `ADMIN_DATABASE_URL` kosong, `totalInDb` bernilai null. Kalau `DEMO_MODE` bukan `true`, endpoint ini 404.
+- Link Tamu (paket Kampus): kelola link hanya Ketua/Admin. `GET /api/guest/:token` satu-satunya route data tanpa login.
+  Fungsi `guest_resolve` (SECURITY DEFINER) hanya menerjemahkan token ke tenant + board; datanya tetap dibaca lewat RLS
+  dengan `app.org_id` tenant itu. Token dirotasi = token lama mati. Paket turun dari Kampus = link ikut mati (404).
+- Rekap Acara (paket Kampus, semua role): terbuka setelah hari H (`daysLeft < 0`) atau setelah board diarsipkan,
+  selain itu `409 RECAP_NOT_READY`. Field `recapAvailable` di Board memberi tahu frontend kapan tombolnya boleh muncul.
 
 Aturan XP ada di `src/routes/tasks.ts` (route `/move`) dan `src/lib/xp.ts` (level & badge).
 
@@ -78,7 +83,7 @@ Server harus jalan dulu (`npm run dev`), lalu di terminal lain:
 ```
 npm run test:e2e
 ```
-Skrip `scripts/e2e.ts` **mereset database** (`db:reset`) lalu menjalankan 116 kasus untuk ke-31 operasi di `openapi.yaml`:
+Skrip `scripts/e2e.ts` **mereset database** (`db:reset`) lalu menjalankan 136 kasus untuk ke-36 operasi di `openapi.yaml`:
 sukses, role, kuota, isolasi tenant, validasi, request bersamaan (tangkap tugas, colek, board terakhir), dan RLS langsung
 di database lewat `DATABASE_URL`. Di akhir keluar tabel hasil per endpoint. Jangan jalankan ke database yang datanya mau disimpan.
 

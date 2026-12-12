@@ -1,5 +1,5 @@
 /**
- * Tes end-to-end semua endpoint di openapi.yaml (31 operasi), termasuk kasus gagal:
+ * Tes end-to-end semua endpoint di openapi.yaml (36 operasi), termasuk kasus gagal:
  * role, kuota, isolasi tenant, validasi, balapan (request bersamaan), dan RLS langsung di database.
  *
  * Cara pakai (server harus sudah jalan, misalnya `npm run dev` di terminal lain):
@@ -34,7 +34,7 @@ const T = (n: number) => `70000000-0000-4000-8000-00000000000${n}`;
 const H = (n: number) => `71000000-0000-4000-8000-00000000000${n}`;
 const NO_SUCH = '9f020000-0000-4000-8000-000000000099';
 
-// ---------------------------------------------------------------- 31 operasi kontrak
+// ---------------------------------------------------------------- 36 operasi kontrak
 const OPS = [
   'POST /auth/register', 'POST /auth/login', 'GET /auth/me', 'POST /orgs', 'POST /orgs/join', 'GET /o/{slug}',
   'GET /o/{slug}/boards', 'POST /o/{slug}/boards', 'GET /o/{slug}/boards/{boardId}', 'PATCH /o/{slug}/boards/{boardId}',
@@ -45,6 +45,8 @@ const OPS = [
   'GET /o/{slug}/members/{userId}', 'PATCH /o/{slug}/members/{userId}', 'DELETE /o/{slug}/members/{userId}',
   'GET /o/{slug}/settings', 'PATCH /o/{slug}/settings', 'PUT /o/{slug}/plan', 'GET /o/{slug}/log',
   'GET /o/{slug}/radar', 'GET /o/{slug}/_demo/inspector',
+  'GET /o/{slug}/boards/{boardId}/guest-link', 'POST /o/{slug}/boards/{boardId}/guest-link',
+  'DELETE /o/{slug}/boards/{boardId}/guest-link', 'GET /guest/{token}', 'GET /o/{slug}/boards/{boardId}/recap',
 ] as const;
 type Op = (typeof OPS)[number] | 'EXTRA';
 
@@ -297,7 +299,8 @@ async function main() {
     const real = (await sql(`SELECT user_id FROM memberships WHERE org_id = $1`, [ORG.fesbud])).map((x) => x.user_id);
     eq([...ids].sort(), real.sort(), 'anggota (tanpa dobel, tanpa tenant lain)');
     const venue = r.body.columns[1].tasks.find((x: any) => x.id === T(3));
-    const dd = daysBetween(today, '2026-12-11');
+    const due = (await sql(`SELECT due_date::text d FROM tasks WHERE id = $1`, [T(3)]))[0].d; // seed: CURRENT_DATE + 1
+    const dd = daysBetween(today, due);
     eq([venue.hot, venue.late], [dd <= 1, dd < 0], 'hot/late venue');
   });
   await test('GET /o/{slug}/boards/{boardId}', 'board HIMA dibuka lewat fesbud -> 404 + access.denied', async () => {
@@ -738,6 +741,159 @@ async function main() {
     eq((await api('GET /o/{slug}/radar', danu, 'GET', '/o/fesbud-2026/radar')).body.days.length, 7, 'default');
   });
 
+
+  // ================================================== LINK TAMU & REKAP (fitur paket Kampus)
+  const GL = (b = HB) => `/o/hima-if/boards/${b}/guest-link`;
+  const RC = (b = HB) => `/o/hima-if/boards/${b}/recap`;
+  const lastLog = async (org: string, action: string) =>
+    (await sql(`SELECT count(*)::int n FROM activity_log WHERE org_id = $1 AND action = $2`, [org, action]))[0].n as number;
+
+  await test('GET /o/{slug}/boards/{boardId}/guest-link', 'paket Pro -> 403 FEATURE_NOT_IN_PLAN', async () => {
+    const r = await api('GET /o/{slug}/boards/{boardId}/guest-link', andi, 'GET', GL());
+    status(r, 403, 'FEATURE_NOT_IN_PLAN'); eq(r.body.error.details, { feature: 'guest', plan: 'pro' }, 'details');
+  });
+  await test('POST /o/{slug}/boards/{boardId}/guest-link', 'paket Pro -> 403 FEATURE_NOT_IN_PLAN', async () => {
+    status(await api('POST /o/{slug}/boards/{boardId}/guest-link', andi, 'POST', GL()), 403, 'FEATURE_NOT_IN_PLAN');
+  });
+  await test('GET /o/{slug}/boards/{boardId}/recap', 'paket Pro -> 403 FEATURE_NOT_IN_PLAN', async () => {
+    const r = await api('GET /o/{slug}/boards/{boardId}/recap', maya, 'GET', RC());
+    status(r, 403, 'FEATURE_NOT_IN_PLAN'); eq(r.body.error.details.feature, 'recap', 'feature');
+  });
+  status(await api('PUT /o/{slug}/plan', andi, 'PUT', '/o/hima-if/plan', { plan: 'kampus' }), 200);
+
+  await test('GET /o/{slug}/boards/{boardId}/guest-link', 'member -> 403 FORBIDDEN_ROLE (GET/POST/DELETE)', async () => {
+    status(await api('GET /o/{slug}/boards/{boardId}/guest-link', maya, 'GET', GL()), 403, 'FORBIDDEN_ROLE');
+    status(await api('POST /o/{slug}/boards/{boardId}/guest-link', maya, 'POST', GL()), 403, 'FORBIDDEN_ROLE');
+    status(await api('DELETE /o/{slug}/boards/{boardId}/guest-link', maya, 'DELETE', GL()), 403, 'FORBIDDEN_ROLE');
+  });
+  await test('GET /o/{slug}/boards/{boardId}/guest-link', 'belum ada link -> enabled false, token & createdAt null', async () => {
+    const r = await api('GET /o/{slug}/boards/{boardId}/guest-link', andi, 'GET', GL()); status(r, 200);
+    eq(r.body, { enabled: false, token: null, createdAt: null }, 'body');
+  });
+  let gtok = '';
+  await test('POST /o/{slug}/boards/{boardId}/guest-link', 'buat link: 201, token 43 karakter base64url, log guest_link.created', async () => {
+    const r = await api('POST /o/{slug}/boards/{boardId}/guest-link', andi, 'POST', GL()); status(r, 201);
+    expect(r.body.enabled === true && /^[A-Za-z0-9_-]{43}$/.test(r.body.token) && r.body.createdAt, `body ${JSON.stringify(r.body)}`);
+    gtok = r.body.token;
+    const g = await api('GET /o/{slug}/boards/{boardId}/guest-link', rara, 'GET', GL()); status(g, 200);
+    eq([g.body.enabled, g.body.token], [true, gtok], 'GET setelah dibuat (admin)');
+    eq(await lastLog(ORG.hima, 'guest_link.created'), 1, 'log created');
+  });
+  await test('GET /guest/{token}', 'tanpa login: org.name + board + columns, tanpa members/email/taskCounts/recapAvailable', async () => {
+    const r = await api('GET /guest/{token}', null, 'GET', `/guest/${gtok}`); status(r, 200);
+    eq(Object.keys(r.body).sort(), ['board', 'columns', 'org'], 'kunci teratas');
+    eq(r.body.org, { name: 'HIMA Informatika' }, 'org');
+    eq(r.body.board.id, HB, 'board');
+    expect(!('taskCounts' in r.body.board) && !('recapAvailable' in r.body.board), 'board bocor field internal');
+    expect(!JSON.stringify(r.body).includes('@kerjain.test'), 'email ikut terkirim');
+    const d = await api('GET /o/{slug}/boards/{boardId}', andi, 'GET', `/o/hima-if/boards/${HB}`);
+    eq(r.body.columns, d.body.columns, 'kolom sama dengan detail board');
+    const ids = r.body.columns.flatMap((c: any) => c.tasks.map((x: any) => x.boardId));
+    expect(ids.every((b: string) => b === HB), 'ada task board lain');
+  });
+  await test('GET /guest/{token}', 'token salah / format aneh -> 404 NOT_FOUND', async () => {
+    status(await api('GET /guest/{token}', null, 'GET', `/guest/${'A'.repeat(43)}`), 404, 'NOT_FOUND');
+    status(await api('GET /guest/{token}', null, 'GET', '/guest/pendek'), 404, 'NOT_FOUND');
+    status(await api('GET /guest/{token}', null, 'GET', `/guest/${gtok.slice(0, 42)}%27`), 404, 'NOT_FOUND');
+  });
+  await test('POST /o/{slug}/boards/{boardId}/guest-link', 'rotate oleh admin: token baru, token lama langsung 404, log guest_link.rotated', async () => {
+    const r = await api('POST /o/{slug}/boards/{boardId}/guest-link', rara, 'POST', GL()); status(r, 201);
+    expect(r.body.token !== gtok, 'token tidak berubah');
+    status(await api('GET /guest/{token}', null, 'GET', `/guest/${gtok}`), 404, 'NOT_FOUND');
+    gtok = r.body.token;
+    status(await api('GET /guest/{token}', null, 'GET', `/guest/${gtok}`), 200);
+    eq((await sql(`SELECT count(*)::int n FROM guest_links WHERE board_id = $1`, [HB]))[0].n, 1, 'satu link per board');
+    eq(await lastLog(ORG.hima, 'guest_link.rotated'), 1, 'log rotated');
+  });
+  await test('POST /o/{slug}/boards/{boardId}/guest-link', 'board tenant lain lewat slug sendiri -> 404 + access.denied; bukan anggota -> 404', async () => {
+    const before = await lastLog(ORG.hima, 'access.denied');
+    status(await api('POST /o/{slug}/boards/{boardId}/guest-link', andi, 'POST', GL(FB)), 404, 'NOT_FOUND');
+    status(await api('GET /o/{slug}/boards/{boardId}/guest-link', andi, 'GET', GL(NO_SUCH)), 404, 'NOT_FOUND');
+    eq(await lastLog(ORG.hima, 'access.denied'), before + 2, 'access.denied');
+    status(await api('GET /o/{slug}/boards/{boardId}/guest-link', danu, 'GET', GL()), 404, 'NOT_FOUND');
+    eq((await sql(`SELECT count(*)::int n FROM guest_links WHERE board_id = $1`, [FB]))[0].n, 0, 'link board fesbud');
+  });
+  await test('GET /guest/{token}', 'paket turun ke Pro -> link mati (404); naik lagi ke Kampus -> hidup lagi', async () => {
+    status(await api('PUT /o/{slug}/plan', andi, 'PUT', '/o/hima-if/plan', { plan: 'pro' }), 200);
+    status(await api('GET /guest/{token}', null, 'GET', `/guest/${gtok}`), 404, 'NOT_FOUND');
+    status(await api('PUT /o/{slug}/plan', andi, 'PUT', '/o/hima-if/plan', { plan: 'kampus' }), 200);
+    status(await api('GET /guest/{token}', null, 'GET', `/guest/${gtok}`), 200);
+  });
+  await test('DELETE /o/{slug}/boards/{boardId}/guest-link', 'cabut: 204, token 404, GET kosong lagi; cabut ulang tetap 204, log revoked sekali', async () => {
+    const r = await api('DELETE /o/{slug}/boards/{boardId}/guest-link', andi, 'DELETE', GL()); status(r, 204);
+    status(await api('GET /guest/{token}', null, 'GET', `/guest/${gtok}`), 404, 'NOT_FOUND');
+    eq((await api('GET /o/{slug}/boards/{boardId}/guest-link', andi, 'GET', GL())).body.enabled, false, 'enabled');
+    status(await api('DELETE /o/{slug}/boards/{boardId}/guest-link', andi, 'DELETE', GL()), 204);
+    eq(await lastLog(ORG.hima, 'guest_link.revoked'), 1, 'log revoked');
+  });
+  await test('DELETE /o/{slug}/boards/{boardId}/guest-link', 'board tenant lain -> 404', async () => {
+    status(await api('DELETE /o/{slug}/boards/{boardId}/guest-link', andi, 'DELETE', GL(FB)), 404, 'NOT_FOUND');
+  });
+  // link aktif lagi untuk tes RLS di database di bawah
+  status(await api('POST /o/{slug}/boards/{boardId}/guest-link', andi, 'POST', GL()), 201);
+
+  // ---- rekap
+  const boardOf = async (id: string) => (await api('GET /o/{slug}/boards/{boardId}', andi, 'GET', `/o/hima-if/boards/${id}`)).body.board;
+  await test('GET /o/{slug}/boards/{boardId}/recap', 'acara belum lewat & tidak diarsip -> 409 RECAP_NOT_READY; hari H juga belum', async () => {
+    status(await api('PATCH /o/{slug}/boards/{boardId}', andi, 'PATCH', `/o/hima-if/boards/${HB}`, { eventDate: addDays(today, 5) }), 200);
+    const r = await api('GET /o/{slug}/boards/{boardId}/recap', maya, 'GET', RC());
+    status(r, 409, 'RECAP_NOT_READY'); eq(r.body.error.details, { daysLeft: 5, archived: false }, 'details');
+    eq((await boardOf(HB)).recapAvailable, false, 'recapAvailable');
+    await api('PATCH /o/{slug}/boards/{boardId}', andi, 'PATCH', `/o/hima-if/boards/${HB}`, { eventDate: today });
+    status(await api('GET /o/{slug}/boards/{boardId}/recap', maya, 'GET', RC()), 409, 'RECAP_NOT_READY');
+  });
+  await test('GET /o/{slug}/boards/{boardId}/recap', 'setelah hari H: 200, totals & per anggota cocok dengan database', async () => {
+    await api('PATCH /o/{slug}/boards/{boardId}', andi, 'PATCH', `/o/hima-if/boards/${HB}`, { eventDate: addDays(today, -1) });
+    const b = await boardOf(HB); eq([b.daysLeft, b.recapAvailable], [-1, true], 'board');
+    const list = await api('GET /o/{slug}/boards', andi, 'GET', '/o/hima-if/boards');
+    eq(list.body.items.find((x: any) => x.id === HB).recapAvailable, true, 'recapAvailable di daftar');
+    const r = await api('GET /o/{slug}/boards/{boardId}/recap', maya, 'GET', RC()); status(r, 200);
+    eq(r.body.board, { id: HB, name: b.name, eventName: b.eventName, eventDate: addDays(today, -1) }, 'board');
+    const tasks = await sql(`SELECT id, col, assignee_id FROM tasks WHERE board_id = $1`, [HB]);
+    const xps = await sql(`SELECT x.user_id, x.points FROM xp_ledger x JOIN tasks t ON t.id = x.task_id WHERE t.board_id = $1`, [HB]);
+    const done = tasks.filter((x: any) => x.col === 'beres');
+    eq(r.body.totals, { tasksDone: done.length, tasksTotal: tasks.length, xp: xps.reduce((a: number, x: any) => a + x.points, 0) }, 'totals');
+    const per = new Map<string, { d: number; x: number }>();
+    for (const x of done) if (x.assignee_id) { const m = per.get(x.assignee_id) ?? { d: 0, x: 0 }; m.d++; per.set(x.assignee_id, m); }
+    for (const x of xps) { const m = per.get(x.user_id) ?? { d: 0, x: 0 }; m.x += x.points; per.set(x.user_id, m); }
+    eq(r.body.members.map((m: any) => [m.user.id, m.tasksDone, m.xp]).sort(),
+      [...per].map(([id, v]) => [id, v.d, v.x]).sort(), 'per anggota');
+    const xs = r.body.members.map((m: any) => m.xp);
+    eq(xs, [...xs].sort((a: number, c: number) => c - a), 'urut XP terbesar');
+    expect(r.body.members.length > 0, 'members kosong, data seed berubah?');
+  });
+  await test('GET /o/{slug}/boards/{boardId}/recap', 'topBadge = badge terakhir di tenant ini; null kalau belum punya', async () => {
+    await sql(`INSERT INTO user_badges (org_id, user_id, badge, awarded_at) VALUES ($1, $2, 'kalong', now() + interval '1 minute')
+               ON CONFLICT (org_id, user_id, badge) DO UPDATE SET awarded_at = EXCLUDED.awarded_at`, [ORG.hima, U.maya]);
+    const r = await api('GET /o/{slug}/boards/{boardId}/recap', andi, 'GET', RC()); status(r, 200);
+    const byId = new Map(r.body.members.map((m: any) => [m.user.id, m.topBadge]));
+    eq(byId.get(U.maya), { code: 'kalong', name: 'Kalong' }, 'maya');
+    for (const [id, tb] of byId) {
+      const n = (await sql(`SELECT count(*)::int n FROM user_badges WHERE org_id = $1 AND user_id = $2`, [ORG.hima, id]))[0].n;
+      if (n === 0) eq(tb, null, `topBadge ${id}`);
+    }
+  });
+  await test('GET /o/{slug}/boards/{boardId}/recap', 'board diarsip walau acaranya belum lewat -> 200', async () => {
+    const b2 = await boardOf(HB2); expect(b2.daysLeft > 0 && b2.recapAvailable === false, `board2 ${JSON.stringify(b2)}`);
+    status(await api('PATCH /o/{slug}/boards/{boardId}', andi, 'PATCH', `/o/hima-if/boards/${HB2}`, { archived: true }), 200);
+    const r = await api('GET /o/{slug}/boards/{boardId}/recap', maya, 'GET', RC(HB2)); status(r, 200);
+    eq(r.body.board.id, HB2, 'board');
+    eq((await boardOf(HB2)).recapAvailable, true, 'recapAvailable');
+    await api('PATCH /o/{slug}/boards/{boardId}', andi, 'PATCH', `/o/hima-if/boards/${HB2}`, { archived: false });
+  });
+  await test('GET /o/{slug}/boards/{boardId}/recap', 'board tenant lain -> 404 + access.denied; bukan anggota -> 404', async () => {
+    const before = await lastLog(ORG.hima, 'access.denied');
+    status(await api('GET /o/{slug}/boards/{boardId}/recap', andi, 'GET', RC(FB)), 404, 'NOT_FOUND');
+    eq(await lastLog(ORG.hima, 'access.denied'), before + 1, 'access.denied');
+    status(await api('GET /o/{slug}/boards/{boardId}/recap', danu, 'GET', RC()), 404, 'NOT_FOUND');
+    status(await api('GET /o/{slug}/boards/{boardId}/recap', andi, 'GET', '/o/hima-if/boards/bukan-uuid/recap'), 404, 'NOT_FOUND');
+  });
+  await test('GET /o/{slug}/boards/{boardId}/recap', 'paket turun ke Pro: recapAvailable false walau acara lewat', async () => {
+    status(await api('PUT /o/{slug}/plan', andi, 'PUT', '/o/hima-if/plan', { plan: 'pro' }), 200);
+    eq((await boardOf(HB)).recapAvailable, false, 'recapAvailable');
+    status(await api('PUT /o/{slug}/plan', andi, 'PUT', '/o/hima-if/plan', { plan: 'kampus' }), 200);
+  });
+
   if (DEMO) {
     await test('GET /o/{slug}/_demo/inspector', 'visible = isi tenant ini, totalInDb = seluruh database', async () => {
       const r = await api('GET /o/{slug}/_demo/inspector', rara, 'GET', '/o/fesbud-2026/_demo/inspector'); status(r, 200);
@@ -794,6 +950,15 @@ async function main() {
         catch (e: any) { code = e.code; }
       });
       eq(code, '42501', 'kode error');
+    });
+    await test('EXTRA', 'RLS: link tamu HIMA tidak terlihat dari tenant lain; guest_resolve hanya memberi id tenant & board', async () => {
+      await inTx(ORG.fesbud, async () => {
+        eq((await app.query(`SELECT count(*)::int n FROM guest_links`)).rows[0].n, 0, 'guest_links terlihat');
+      });
+      const tokn = (await sql(`SELECT token FROM guest_links WHERE board_id = $1`, [HB]))[0].token;
+      const g = await inTx(null, async () => (await app.query(`SELECT * FROM guest_resolve($1)`, [tokn])).rows);
+      eq(g.map((x: any) => [x.org_id, x.board_id]), [[ORG.hima, HB]], 'guest_resolve');
+      eq(await inTx(null, async () => (await app.query(`SELECT count(*)::int n FROM guest_resolve('salah')`)).rows[0].n), 0, 'token salah');
     });
     await test('EXTRA', 'RLS: SET LOCAL tidak terbawa ke transaksi berikutnya di koneksi yang sama', async () => {
       await app.query('BEGIN'); await app.query("SELECT set_config('app.org_id', $1, true)", [ORG.fesbud]); await app.query('COMMIT');

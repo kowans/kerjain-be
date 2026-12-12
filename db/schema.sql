@@ -150,13 +150,23 @@ CREATE TABLE activity_log (
 );
 CREATE INDEX log_org_time ON activity_log (org_id, created_at DESC);
 
+CREATE TABLE guest_links (                        -- Link Tamu: papan baca-saja tanpa login
+  org_id      uuid NOT NULL,
+  board_id    uuid NOT NULL,
+  token       text UNIQUE NOT NULL,               -- 32 byte acak, base64url (43 karakter)
+  created_by  uuid NOT NULL REFERENCES users(id),
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (org_id, board_id),                 -- satu link aktif per board; cabut = hapus baris
+  FOREIGN KEY (org_id, board_id) REFERENCES boards(org_id, id) ON DELETE CASCADE
+);
+
 -- =====================================================================
 -- Row Level Security
 -- =====================================================================
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['boards','tasks','xp_ledger','user_badges','nudges','activity_log'] LOOP
+  FOREACH t IN ARRAY ARRAY['boards','tasks','xp_ledger','user_badges','nudges','activity_log','guest_links'] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('CREATE POLICY tenant_isolation ON %I USING (org_id = app_org()) WITH CHECK (org_id = app_org())', t);
   END LOOP;
@@ -201,6 +211,19 @@ BEGIN
   RETURN v_org;
 END $$;
 
+-- Tamu tidak punya user maupun tenant. Fungsi ini HANYA menerjemahkan token ke tenant + board
+-- (dan memastikan paketnya masih punya fitur guest). Setelah itu API membuka transaksi dengan
+-- app.org_id = tenant tersebut, jadi data board tetap dibaca lewat RLS seperti biasa.
+CREATE OR REPLACE FUNCTION guest_resolve(p_token text)
+RETURNS TABLE (org_id uuid, board_id uuid, org_name text, plan plan_tier)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT g.org_id, g.board_id, o.name, o.plan
+    FROM guest_links g
+    JOIN organizations o ON o.id = g.org_id
+    JOIN plan_limits pl ON pl.plan = o.plan
+   WHERE g.token = p_token AND (pl.features->>'guest')::boolean
+$$;
+
 -- =====================================================================
 -- Kuota paket (lapisan kedua; API juga mengecek lebih dulu)
 -- =====================================================================
@@ -235,5 +258,5 @@ END $$;
 GRANT USAGE ON SCHEMA public TO kerjain_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO kerjain_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO kerjain_app;
-GRANT EXECUTE ON FUNCTION create_org(text, text), join_org(text), app_org(), app_user() TO kerjain_app;
+GRANT EXECUTE ON FUNCTION create_org(text, text), join_org(text), guest_resolve(text), app_org(), app_user() TO kerjain_app;
 REVOKE INSERT, UPDATE, DELETE ON plan_limits FROM kerjain_app;
